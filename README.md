@@ -1,47 +1,54 @@
-# Undervisited Radar
+# Undervisited Radar — Rank the Next Roblox Breakout
 
-Entry for the make.fun bounty **"Undervisited Radar: Rank the Next Roblox
-Breakout"** ($500, Forecasting, program/v1).
+[![make.fun · u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/dftaufiq/undervisited-radar/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/dftaufiq/undervisited-radar/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 
-The program reads one snapshot of Roblox games (`/input/<id>.in`) and writes
-a ranked list of at most 10 eligible games (`visits < 25,000`) predicted to
-pass 100,000 total visits within 30 days (`/output/<id>.out`).
+A forecaster that ranks the Roblox games most likely to pass 100,000 total
+visits within 30 days of a snapshot — built for make.fun's
+[“Undervisited Radar: Rank the Next Roblox Breakout” bounty](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+($500 in USDC).
 
-## Method
+## How it works
 
-A logistic-regression forecaster, `P(breakout | features)`, fitted on the
-12 public practice snapshots shipped in the bounty kit (2,325 eligible
-games, 68 breakouts). Features are per-game momentum, level and persistence
-signals (recent daily-visit level and growth slope, favourites rate, session
-length, age, spike behaviour, a 30-day log-growth projection) plus the
-week's platform drift measured on established games.
+`main.py` (Python 3.13, stdlib only) reads one snapshot JSON and writes a
+ranked list of at most 10 eligible games (`visits < 25,000`):
 
-Policy:
+- **Logistic model** `P(breakout | 20 features)` — fitted on the 12 public
+  practice snapshots in the bounty kit (2,325 eligible games, 68 breakouts).
+  Features: recent daily level and momentum, log-linear growth slope,
+  favorites rate, session length, age, spike shape, and a 30-day
+  log-growth projection.
+- **Dead-week rule** — when the platform drift of established games
+  (day-13 / day-0 daily visits) is at or below 0.875, the week is a
+  no-breakout week and the program outputs an empty list (the only way to
+  pass those hidden tests).
+- **Adaptive list length** — the number of picks is the model's expected
+  breakout count (sum of probabilities, clamped to 2–10), so quiet weeks
+  get short lists and viral weeks get full lists of 10.
 
-- Platform drift ≤ 0.875 → output an empty list (a no-breakout week; in
-  practice data dead weeks drift 0.813–0.823 vs quiet weeks ≥ 0.927).
-- Otherwise rank eligible games by predicted probability and output the top
-  *k*, where *k* is the model's expected breakout count (sum of
-  probabilities, clamped to 2–10) — list length adapts to quiet vs viral
-  weeks instead of over-picking.
+Deterministic (no randomness; ties broken by game id), runs in ~0.04 s per
+snapshot — far inside the 2-second cap.
 
-## Local validation (kit checker, bar 0.4)
+## Local validation
 
-| case | score | | case | score |
-|---|---|---|---|---|
-| ex1 | 1.00 ✓ | | p07 | 0.57 ✓ |
-| p01 | 0.00 ✗ | | p08 | 0.93 ✓ |
-| p02 | 0.30 ✗ | | p09 | 0.74 ✓ |
-| p03 | 0.77 ✓ | | p10 | 1.00 ✓ |
-| p04 | 0.34 ✗ | | p11 | 1.00 ✓ |
-| p05 | 0.49 ✓ | | p12 | 1.00 ✓ |
-| p06 | 0.53 ✓ | | | |
+On the kit's 13 public examples (checker in the bounty kit):
 
-In-sample: 9/12 practice pass. Honest leave-one-snapshot-out estimate:
-9/12 pass, mean DCG 0.62 (naive top-10-by-growth baseline: 0/12).
-Deterministic (byte-identical repeat runs); ~0.04 s per case (cap 2 s).
+- ex1: score 1.000
+- 12 practice snapshots: 9/12 pass at the 0.4 bar, mean DCG 0.629
+  (leave-one-snapshot-out: same 9/12 — the model never saw the week it
+  was tested on)
+- Naive baseline (top-10 by growth): 0/12
 
-## Files
+## Run it
 
-- `main.py` — the whole entry (Python 3.13, stdlib only).
-- `.makefun/owner.json` — claim file for the entry wallet.
+```sh
+python3 main.py <snapshot.in> <answer.out>
+```
+
+With no arguments it reads `/input/<id>.in` and writes `/output/<id>.out`,
+as the grader does. The answer is JSON: `{"ranked": ["g123", ...]}`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

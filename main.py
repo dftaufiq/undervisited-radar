@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Undervisited Radar: rank the next Roblox breakout.
 
-Reads one snapshot (/input/<id>.in, or argv[1] for local runs) and writes a
-ranked list of at most 10 eligible games (visits < 25000) predicted to pass
-100,000 total visits within 30 days, to /output/<id>.out (or argv[2]).
+Reads one snapshot (from /input/<id>.in, or argv[1] for local runs) and
+writes a ranked list of at most 10 eligible games (visits < 25000) predicted
+to pass 100,000 total visits within 30 days, to /output/<id>.out
+(or argv[2]).
 
 Method: a logistic model P(breakout | features), fitted on the 12 public
 practice snapshots shipped in the bounty kit (2,325 eligible games, 68
-breakouts). Features are per-game momentum/level/persistence signals plus the
-week's platform drift. Leave-one-snapshot-out cross-validation on the
+breakouts). Features are per-game momentum/level/persistence signals plus
+the week's platform drift. Leave-one-snapshot-out cross-validation on the
 practice set: 9/12 pass at bar 0.4, mean DCG score 0.62 (naive top-10-by-
 growth baseline: 0/12). The dead-week rule (drift <= 0.875 -> empty list)
 passes all 3 practice no-breakout weeks. List length is the model's
