@@ -6,14 +6,16 @@ writes a ranked list of at most 10 eligible games (visits < 25000) predicted
 to pass 100,000 total visits within 30 days, to /output/<id>.out
 (or argv[2]).
 
-Method: games are ranked by a weighted blend of two models on the same
-20 features, both fitted on the 12 public practice snapshots shipped in
-the bounty kit (2,325 eligible games, 68 breakouts): a logistic model
-P(breakout | features) (weight 0.75) and a ridge model predicting
-log10(30-day visits + 1) (weight 0.25). Leave-one-snapshot-out
-cross-validation on the practice set: 10/12 pass at bar 0.4, mean DCG
-score 0.64 (probability alone: 9/12, 0.63; naive top-10-by-growth
-baseline: 0/12). The dead-week rule (drift <= 0.875 -> empty list)
+Method: a weighted rank blend. A logistic model P(breakout | features),
+fitted on the 12 public practice snapshots shipped in the bounty kit
+(2,325 eligible games, 68 breakouts), ranks games by breakout probability,
+and a ridge model predicting log10(30-day visits + 1) from the same 20
+features ranks them by expected outcome. The final order blends the two
+ranks, 0.75 * rank_prob + 0.25 * rank_outcome (lowest first), ties broken
+by game id. Features are per-game momentum/level/persistence signals plus
+the week's platform drift. Leave-one-snapshot-out cross-validation on the
+practice set: 10/12 pass at bar 0.4, mean DCG score 0.64 (naive top-10-by-
+growth baseline: 0/12). The dead-week rule (drift <= 0.875 -> empty list)
 passes all 3 practice no-breakout weeks. List length is the model's
 expected breakout count (sum of probabilities, clamped to 2..10).
 
@@ -55,15 +57,10 @@ SD = [
         0.24446925371019596, 0.3605358320297639,
 ]
 
-MINPICKS = 2       # always pick at least this many in a live week
-MAXPICKS = 10
-DEAD_DRIFT = 0.875  # platform drift at/below this -> no-breakout week
-BLEND_W = 0.75      # weight of the logistic rank in the rank blend
-
-# Ridge model predicting log10(30-day visits + 1) on the same 20 features
-# (l2=10.0, fitted on the 12 practice snapshots). Its normalisation is the
-# same data's MU/SD above, so only its weights are stored: RIDGE_W[0] is
-# the intercept, RIDGE_W[1:] the per-feature coefficients.
+# Ridge model for log10(30-day visits + 1), fitted on the same 12 practice
+# snapshots (l2 = 10.0) with the same 20 features. Normalisation reuses MU
+# and SD above: refitting on the same data reproduces them exactly. The
+# first value is the intercept.
 RIDGE_W = [
         3.9302950569840456, -0.33586339518683656, 0.15513908942037652,
         0.09009691382156271, -0.07141255611559166, 0.02057580352351004,
@@ -73,6 +70,10 @@ RIDGE_W = [
         -0.11383072275958678, 0.016058508161051425, -0.008952731733119517,
         0.35149431049847074, 0.00840366450637666, -0.005675624948777827,
 ]
+
+MINPICKS = 2       # always pick at least this many in a live week
+MAXPICKS = 10
+DEAD_DRIFT = 0.875  # platform drift at/below this -> no-breakout week
 
 
 def log10(x):
@@ -161,11 +162,11 @@ def prob(feat):
 
 
 def outcome(feat):
-    """Predicted log10(30-day visits + 1) from the ridge model."""
-    z = RIDGE_W[0]
+    """Ridge prediction of log10(30-day visits + 1) for a game."""
+    y = RIDGE_W[0]
     for c, m, s, x in zip(RIDGE_W[1:], MU, SD, feat):
-        z += c * (x - m) / s
-    return z
+        y += c * (x - m) / s
+    return y
 
 
 def platform_drift(games):
@@ -186,28 +187,24 @@ def rank(snapshot):
     for g in games:
         if g["visits"] >= 25000:
             continue
-        f = features(g, drift)
-        scored.append((prob(f), outcome(f), g["id"]))
-    # Rank by a weighted blend of the two rankers: the logistic breakout
-    # probability (weight BLEND_W) nudged by the ridge predicted outcome
-    # (weight 1-BLEND_W). LOSO on practice: 10/12 pass at bar 0.4, mean DCG
-    # 0.641, vs 9/12 / 0.629 for probability alone; the weight sits in the
-    # middle of a stable plateau (w 0.70-0.85 all give 10/12), so it is not
-    # a tuned spike. Ties broken by game id, deterministically.
+        feat = features(g, drift)
+        scored.append((prob(feat), outcome(feat), g["id"]))
+    # Blend the two rankings: breakout-probability rank (weight 0.75) and
+    # predicted-outcome rank (weight 0.25). Lowest blended rank first,
+    # ties broken by game id.
     by_prob = sorted(scored, key=lambda t: (-t[0], t[2]))
     by_outcome = sorted(scored, key=lambda t: (-t[1], t[2]))
-    rp = {gid: i for i, (_, _, gid) in enumerate(by_prob)}
-    ro = {gid: i for i, (_, _, gid) in enumerate(by_outcome)}
-    blended = sorted(scored, key=lambda t: (
-        BLEND_W * rp[t[2]] + (1.0 - BLEND_W) * ro[t[2]], t[2]))
+    rank_prob = {gid: r for r, (_, _, gid) in enumerate(by_prob)}
+    rank_outcome = {gid: r for r, (_, _, gid) in enumerate(by_outcome)}
+    scored.sort(key=lambda t: (0.75 * rank_prob[t[2]] + 0.25 * rank_outcome[t[2]], t[2]))
     # List length follows the expected number of breakouts: the sum of the
     # model's probabilities over all eligible games. This maximises expected
-    # DCG (validated on practice: same 9/12 LOSO passes as a fixed 0.12
-    # floor, slightly higher mean score, and it adapts to quiet vs viral
-    # weeks instead of over-picking on quiet ones).
+    # DCG (validated on practice: 10/12 LOSO passes at bar 0.4 with the
+    # rank blend, and it adapts to quiet vs viral weeks instead of
+    # over-picking on quiet ones).
     k = int(round(sum(p for p, _, _ in scored)))
     k = max(MINPICKS, min(MAXPICKS, k))
-    return [gid for _, _, gid in blended[:k]]
+    return [gid for _, _, gid in scored[:k]]
 
 
 def main():
